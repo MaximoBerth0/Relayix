@@ -14,7 +14,7 @@
 #
 # The first run creates the stack without the service, migrates the empty
 # database, then creates the service. Optional env: STACK_NAME (relayix),
-# BOOTSTRAP_STACK_NAME (relayix-bootstrap), CERTIFICATE_ARN.
+# BOOTSTRAP_STACK_NAME (relayix-bootstrap), CERTIFICATE_ARN, ALERT_EMAIL.
 set -euo pipefail
 
 SHA="${1:?usage: deploy/deploy.sh <image tag, the commit sha CI pushed>}"
@@ -22,9 +22,12 @@ STACK="${STACK_NAME:-relayix}"
 BOOTSTRAP="${BOOTSTRAP_STACK_NAME:-relayix-bootstrap}"
 TEMPLATE="$(dirname "$0")/aws/app.yaml"
 
-cert_override=()
+optional_params=()
 if [[ -n "${CERTIFICATE_ARN:-}" ]]; then
-    cert_override=("CertificateArn=${CERTIFICATE_ARN}")
+    optional_params=("CertificateArn=${CERTIFICATE_ARN}")
+fi
+if [[ -n "${ALERT_EMAIL:-}" ]]; then
+    optional_params+=("AlertEmail=${ALERT_EMAIL}")
 fi
 
 # parameters left out keep the stack's current value
@@ -35,7 +38,7 @@ cfn_deploy() {
         --template-file "${TEMPLATE}" \
         --capabilities CAPABILITY_IAM \
         --no-fail-on-empty-changeset \
-        --parameter-overrides "BootstrapStackName=${BOOTSTRAP}" "${cert_override[@]}" "$@"
+        --parameter-overrides "BootstrapStackName=${BOOTSTRAP}" "${optional_params[@]}" "$@"
 }
 
 stack_output() {

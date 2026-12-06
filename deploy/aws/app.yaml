@@ -65,6 +65,10 @@ Parameters:
   LogRetentionDays:
     Type: Number
     Default: 14
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: subscribed to the alerts topic (confirm the email AWS sends), empty means no subscription
 
   # data stores
   DbInstanceClass:
@@ -85,6 +89,7 @@ Conditions:
   HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
   ServiceEnabled: !Equals [!Ref RunService, "true"]
   MigrateUsesImageTag: !Equals [!Ref MigrateImageTag, ""]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Resources:
   # network
@@ -608,6 +613,50 @@ Resources:
       LogGroupName: !Sub /ecs/${Project}/migrate
       RetentionInDays: !Ref LogRetentionDays
 
+  # alerts
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${Project}-alerts
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # the worker logs this line when an entry exhausts its retries and moves to
+  # usage:dead; a billed request is then missing from usage_record until a human
+  # replays it
+  UsageDeadLetteredMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref WorkerLogGroup
+      FilterPattern: '{ $.message = "usage record dead-lettered" }'
+      MetricTransformations:
+        - MetricNamespace: !Ref Project
+          MetricName: UsageDeadLettered
+          MetricValue: "1"
+          Unit: Count
+
+  UsageDeadLetteredAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${Project}-usage-dead-lettered
+      AlarmDescription: a usage record reached usage:dead, inspect it with LRANGE usage:dead 0 -1 and replay it
+      Namespace: !Ref Project
+      MetricName: UsageDeadLettered
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
   # Sized so two tasks fit on one t4g.medium (2048 CPU units, ~3.8GB), which
   # lets a rolling deploy start the new task before stopping the old one.
   # DB pool is per uvicorn worker: 2 x (3 + 2) = 10 connections per task.
@@ -824,6 +873,9 @@ Resources:
           PredefinedMetricType: ECSServiceAverageCPUUtilization
 
 Outputs:
+  AlertsTopicArn:
+    Description: alarms publish here, subscribe more endpoints as needed
+    Value: !Ref AlertsTopic
   AlbDnsName:
     Description: point the API domain (CNAME/alias) here
     Value: !GetAtt LoadBalancer.DNSName
