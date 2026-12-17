@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     enforce_rate_limit,
@@ -14,6 +15,7 @@ from app.api.deps import (
     get_token_budget_service,
 )
 from app.api.v1.schemas.chat import ChatRequestSchema, ChatResponseSchema
+from app.infra.database.session import get_session
 from app.infra.global_exceptions import AppError
 from app.models.domain.chat import ChatStreamDelta, ChatStreamEvent
 from app.services.gateway_service import GatewayService
@@ -40,10 +42,13 @@ async def create_completion(
     api_key_id: UUID = Depends(get_current_api_key_id),
     idempotency: IdempotencyService = Depends(get_idempotency_service),
     budget: TokenBudgetService = Depends(get_token_budget_service),
+    session: AsyncSession = Depends(get_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     request = payload.to_domain()
     await budget.admit(request)
+    # return the connection to the pool: the provider can take up to its whole timeout
+    await session.commit()
 
     if payload.stream:
         if idempotency_key is None:

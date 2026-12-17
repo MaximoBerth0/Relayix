@@ -59,6 +59,11 @@ Parameters:
   MaxTasks:
     Type: Number
     Default: 3
+  RequestsPerTaskPerMinute:
+    Type: Number
+    Default: 300
+    MinValue: 1
+    Description: requests per minute per task the autoscaling aims for, a starting point to tune with a load test
   AdotImage:
     Type: String
     Default: public.ecr.aws/aws-observability/aws-otel-collector:v0.40.0
@@ -871,6 +876,24 @@ Resources:
         TargetValue: 60
         PredefinedMetricSpecification:
           PredefinedMetricType: ECSServiceAverageCPUUtilization
+
+  # requests mostly wait on the provider, so a loaded task can sit at low CPU.
+  # With both policies ECS scales out if either asks and in only when both agree.
+  ServiceRequestScaling:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Condition: ServiceEnabled
+    # the target group must already hang from the ALB; the rule waits for whichever
+    # listener forwards to it, HTTP or HTTPS
+    DependsOn: [HideReadinessRule]
+    Properties:
+      PolicyName: !Sub ${Project}-api-requests
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref ServiceScalingTarget
+      TargetTrackingScalingPolicyConfiguration:
+        TargetValue: !Ref RequestsPerTaskPerMinute
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ALBRequestCountPerTarget
+          ResourceLabel: !Sub ${LoadBalancer.LoadBalancerFullName}/${TargetGroup.TargetGroupFullName}
 
 Outputs:
   AlertsTopicArn:
