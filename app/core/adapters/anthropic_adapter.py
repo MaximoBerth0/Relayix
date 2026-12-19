@@ -1,10 +1,10 @@
 from collections.abc import AsyncIterator
 
+import httpx
 from anthropic import (
     AnthropicError,
     APIConnectionError,
     APIStatusError,
-    APITimeoutError,
     AsyncAnthropic,
 )
 
@@ -12,7 +12,7 @@ from app.core.adapters.base import ProviderAdapter
 from app.core.exceptions import (
     UpstreamAmbiguous,
     UpstreamStreamInterrupted,
-    UpstreamUnavailable,
+    connection_error,
     status_error,
 )
 from app.models.domain.chat import (
@@ -40,7 +40,8 @@ class AnthropicAdapter(ProviderAdapter):
     """talks to Anthropic's messages API and normalizes the result."""
 
     def __init__(self, api_key: str, timeout: float) -> None:
-        self._client = AsyncAnthropic(api_key=api_key, timeout=timeout)
+        # a retry here would bypass failover_policy and could bill twice.
+        self._client = AsyncAnthropic(api_key=api_key, timeout=timeout, max_retries=0)
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
         system_prompt = "\n".join(
@@ -59,14 +60,10 @@ class AnthropicAdapter(ProviderAdapter):
                 system=system_prompt, # role system with content here
                 messages=messages,    # role assistant/user with content here
             )
-        except APITimeoutError as exc:
-            # the request was sent, we don't know if the model ran it.
-            raise UpstreamAmbiguous(f"anthropic timed out: {exc}") from exc
-        
         except APIConnectionError as exc:
-            # never established a connection so the request never executed.
-            raise UpstreamUnavailable(f"anthropic connection failed: {exc}") from exc
-        
+            # timeouts included, APITimeoutError is a subclass.
+            raise connection_error("anthropic", exc) from exc
+
         except APIStatusError as exc:
             raise status_error("anthropic", exc.status_code, exc.message) from exc
         
@@ -131,21 +128,17 @@ class AnthropicAdapter(ProviderAdapter):
                         tokens_out = event.usage.output_tokens
                         if event.delta.stop_reason:
                             stop_reason = event.delta.stop_reason
-        except APITimeoutError as exc:
-            self._raise_stream_failure(
-                exc, UpstreamAmbiguous(f"anthropic timed out: {exc}"),
-                content_parts, tokens_in, tokens_out, request_id, model_name,
-            )
         except APIConnectionError as exc:
             self._raise_stream_failure(
-                exc, UpstreamUnavailable(f"anthropic connection failed: {exc}"),
+                exc, connection_error("anthropic", exc),
                 content_parts, tokens_in, tokens_out, request_id, model_name,
             )
         except APIStatusError as exc:
             self._raise_stream_failure(
                 exc, status_error("anthropic", exc.status_code, exc.message), content_parts, tokens_in, tokens_out, request_id, model_name,
             )
-        except AnthropicError as exc:
+        except (httpx.HTTPError, AnthropicError) as exc:
+            # the SDK does not wrap transport errors raised while reading the body.
             self._raise_stream_failure(
                 exc, UpstreamAmbiguous(f"anthropic request failed: {exc}"),
                 content_parts, tokens_in, tokens_out, request_id, model_name,

@@ -1,9 +1,9 @@
 from collections.abc import AsyncIterator
 
+import httpx
 from openai import (
     APIConnectionError,
     APIStatusError,
-    APITimeoutError,
     AsyncOpenAI,
     OpenAIError,
 )
@@ -12,7 +12,7 @@ from app.core.adapters.base import ProviderAdapter
 from app.core.exceptions import (
     UpstreamAmbiguous,
     UpstreamStreamInterrupted,
-    UpstreamUnavailable,
+    connection_error,
     status_error,
 )
 from app.models.domain.chat import (
@@ -39,7 +39,8 @@ class OpenAIAdapter(ProviderAdapter):
     """talks to OpenAI's chat completions API and normalizes the result."""
 
     def __init__(self, api_key: str, timeout: float) -> None:
-        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout)
+        # a retry here would bypass failover_policy and could bill twice.
+        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout, max_retries=0)
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
         messages = [
@@ -54,14 +55,10 @@ class OpenAIAdapter(ProviderAdapter):
                 messages=messages,    # role system/assistant/user with content here
             )
 
-        except APITimeoutError as exc:
-            # the request was sent, we don't know if the model ran it.
-            raise UpstreamAmbiguous(f"openai timed out: {exc}") from exc
-        
         except APIConnectionError as exc:
-            # never established a connection so the request never executed.
-            raise UpstreamUnavailable(f"openai connection failed: {exc}") from exc
-        
+            # timeouts included, APITimeoutError is a subclass.
+            raise connection_error("openai", exc) from exc
+
         except APIStatusError as exc:
             raise status_error("openai", exc.status_code, exc.message) from exc
         
@@ -124,21 +121,17 @@ class OpenAIAdapter(ProviderAdapter):
                     yield ChatStreamDelta(content=choice.delta.content)
                 if choice.finish_reason:
                     finish_reason_raw = choice.finish_reason
-        except APITimeoutError as exc:
-            self._raise_stream_failure(
-                exc, UpstreamAmbiguous(f"openai timed out: {exc}"),
-                content_parts, tokens_in, tokens_out, request_id, model_name,
-            )
         except APIConnectionError as exc:
             self._raise_stream_failure(
-                exc, UpstreamUnavailable(f"openai connection failed: {exc}"),
+                exc, connection_error("openai", exc),
                 content_parts, tokens_in, tokens_out, request_id, model_name,
             )
         except APIStatusError as exc:
             self._raise_stream_failure(
                 exc, status_error("openai", exc.status_code, exc.message), content_parts, tokens_in, tokens_out, request_id, model_name,
             )
-        except OpenAIError as exc:
+        except (httpx.HTTPError, OpenAIError) as exc:
+            # the SDK does not wrap transport errors raised while reading the body.
             self._raise_stream_failure(
                 exc, UpstreamAmbiguous(f"openai request failed: {exc}"),
                 content_parts, tokens_in, tokens_out, request_id, model_name,

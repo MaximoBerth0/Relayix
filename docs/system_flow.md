@@ -73,7 +73,7 @@ flowchart TB
     B13 -- Yes --> B14["Call provider adapter<br/>with hard timeout"]
     B14 -. "unavailable<br/>(never executed)" .-> B11
     B14 -. "rejected 400/413/422<br/>(caller's fault)" .-> R4XX["provider's status + message<br/>no failover, no breaker failure"]
-    B14 -. "timeout / 5xx<br/>(outcome unknown)" .-> B15{Failover policy}
+    B14 -. "timeout / 5xx / connection lost<br/>(outcome unknown)" .-> B15{Failover policy}
     B15 -- at_least_once --> B11
     B15 -- at_most_once --> R502["502 UPSTREAM_AMBIGUOUS"]
     B14 --> G[AI Provider]
@@ -86,9 +86,10 @@ flowchart TB
 ```
 
 **Why the two dotted edges differ:** an *unavailable* provider provably never ran the
-request, so failing over is always safe. A *timeout* is ambiguous the request may have
-executed and billed so failing over is gated on the caller's `failover_policy`, which
-defaults to `at_most_once` (no double-spend).
+request (the connection was never made), so failing over is always safe. A timeout, a 5xx
+or a connection lost after connecting is *ambiguous*: the request may have executed and
+billed, so failing over is gated on the caller's `failover_policy`, which defaults to
+`at_most_once` (no double-spend).
 
 **Streaming follows the same diagram up to the first event.** Once a candidate has sent
 anything, content may already be with the caller, so a later failure can't fail over:

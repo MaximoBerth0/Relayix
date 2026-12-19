@@ -32,11 +32,24 @@ Any SDK-level failure (`OpenAIError`, `AnthropicError`) is caught and re-raised 
 
 | Error | Meaning | Raised for |
 |---|---|---|
-| `UpstreamUnavailable` | Provably never executed, always safe to fail over | connection errors, 401/403/404/429 |
-| `UpstreamAmbiguous` | May have executed and billed, failover gated by `failover_policy` | timeouts, 5xx, malformed responses |
+| `UpstreamUnavailable` | Provably never executed, always safe to fail over | could not connect, 401/403/404/429 |
+| `UpstreamAmbiguous` | May have executed and billed, failover gated by `failover_policy` | connection lost after connecting, response timeouts, 5xx, malformed responses |
 | `UpstreamRejected` | The caller's request is the problem, returned with the provider's status and message | 400, 413, 422 |
 
 `status_error()` in `app/core/exceptions.py` classifies every provider HTTP status once, for both adapters. `UpstreamRejected` never fails over (another provider would reject it too) and never counts against the breaker (the provider is healthy), so one caller sending bad requests can't take a provider out of rotation for everyone.
+
+`connection_error()`, next to it, does the same for connection failures. The SDKs raise one `APIConnectionError` (timeouts included) whether the connection was never made or was lost after the request was sent, so the `httpx` error behind it decides:
+
+| `httpx` cause | Error |
+|---|---|
+| `ConnectError`, `ConnectTimeout`, `PoolTimeout` | `UpstreamUnavailable`, nothing was sent |
+| anything else (`ReadError`, `WriteError`, `RemoteProtocolError`, `ReadTimeout`, unknown) | `UpstreamAmbiguous` |
+
+A connection lost while reading a stream is not wrapped by the SDK, so `stream` also catches `httpx.HTTPError`. Before the first token it raises `UpstreamAmbiguous`, after it `UpstreamStreamInterrupted` with the partial usage.
+
+## No SDK retries
+
+Both clients are built with `max_retries=0`. The SDKs default to 2 retries on 408, 409, 429, 5xx and connection errors, underneath `failover_policy`, so one ambiguous failure could run and bill three times and the breaker would count it once. One adapter call is one HTTP request, and only `GatewayService` decides whether to try again. The cost is that a transient failure is no longer hidden: under `at_most_once` a single 5xx reaches the caller as a 502.
 
 ## Registry and wiring
 

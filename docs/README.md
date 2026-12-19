@@ -72,9 +72,9 @@ the codebase reads `os.environ` directly.
   fine with just one provider.
 - A completed idempotency key never re-runs the request; a different request body
   under the same key is a conflict (422), not a new attempt.
-- A provider *timeout* is ambiguous (it may have already billed), so failing over on
-  timeout is gated by `failover_policy`, which defaults to `at_most_once` — no
-  double-spend. A provider that was never reached (unavailable, circuit open) always
+- A provider response timeout, 5xx or connection lost after connecting is ambiguous (it
+  may have already billed), so failing over on it is gated by `failover_policy`, which
+  defaults to `at_most_once` — no double-spend. A provider that was never reached (unavailable, circuit open) always
   fails over safely.
 - Usage is priced from the provider's real reported token counts, never the
   pre-flight estimate, and by the catalog model, never the name the provider reports.
@@ -83,5 +83,7 @@ the codebase reads `os.environ` directly.
 - Once the provider has answered, bookkeeping never fails the response: a failed
   usage insert is queued for the retry worker, and the idempotency key is never
   released for a request that ran.
+- One adapter call is one HTTP request: SDK retries are off, only the gateway decides
+  whether to try again.
 - Each provider has its own circuit breaker; one sick provider never blocks the
   others.

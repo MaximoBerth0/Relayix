@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import httpx
+
 from app.infra.global_exceptions import AppError
 
 if TYPE_CHECKING:
@@ -105,6 +107,21 @@ def status_error(provider: str, status_code: int, detail: str) -> UpstreamError:
     if status_code in (400, 413, 422):
         return UpstreamRejected(status_code, f"{provider} rejected the request: {detail}")
     return UpstreamUnavailable(f"{provider} rejected request {status_code}: {detail}")
+
+
+# failures that happen before a connection exists, so nothing was sent.
+_NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def connection_error(provider: str, exc: Exception) -> UpstreamError:
+    """The SDKs raise the same error whether the connection was never made or was
+    lost after sending, so the transport error behind it decides. Anything not
+    known to be unsent is ambiguous."""
+    cause = exc.__cause__
+    detail = f"{exc} ({type(cause).__name__})" if cause is not None else str(exc)
+    if isinstance(cause, _NEVER_SENT):
+        return UpstreamUnavailable(f"{provider} connection failed: {detail}")
+    return UpstreamAmbiguous(f"{provider} connection lost: {detail}")
 
 
 class UpstreamStreamInterrupted(UpstreamAmbiguous):
