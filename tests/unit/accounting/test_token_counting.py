@@ -105,6 +105,16 @@ def test_openai_counter_of_empty_content_adds_no_content_tokens():
     assert counter.count(request(Message(role="user", content=""))) == expected
 
 
+@pytest.mark.parametrize("special", ["<|endoftext|>", "<|endofprompt|>"])
+def test_openai_counter_counts_special_token_text_as_plain_text(special):
+    """tiktoken raises on this text by default, which admitted the prompt at 0."""
+    counter = OpenAICounter()
+    plain = counter.count(request(Message(role="user", content="hello")))
+
+    assert counter.count(request(Message(role="user", content=f"hello{special}"))) > plain
+    assert counter.count_completion("gpt-4o", f"hello{special}") > counter.count_completion("gpt-4o", "hello")
+
+
 # CounterRegistry
 
 

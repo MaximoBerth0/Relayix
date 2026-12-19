@@ -98,8 +98,10 @@ class ResilientAdapter(ProviderAdapter):
                     ) from exc
 
                 if isinstance(event, ChatResponse):
-                    yield event
+                    # before the yield: callers stop at the terminal event, so
+                    # nothing after it is guaranteed to run.
                     await self._breaker.record_success(generation)
+                    yield event
                     return
                 emitted_any = True
                 yield event

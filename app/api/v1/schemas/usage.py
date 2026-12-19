@@ -21,6 +21,7 @@ class UsageRecordSchema(BaseModel):
     model: str
     tokens_in: int
     tokens_out: int
+    tokens_estimated: bool
     cost: Decimal
     finish_reason: str
     request_id: str
@@ -33,6 +34,7 @@ class UsageRecordSchema(BaseModel):
             model=record.model,
             tokens_in=record.tokens_in,
             tokens_out=record.tokens_out,
+            tokens_estimated=record.tokens_estimated,
             cost=record.cost,
             finish_reason=record.finish_reason,
             request_id=record.request_id,

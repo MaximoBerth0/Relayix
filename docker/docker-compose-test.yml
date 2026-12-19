@@ -5,6 +5,8 @@
 
 # No volumes on purpose: every run starts from an empty database and an empty
 # Redis. The conftest creates/drops the schema per test and flushes Redis.
+#
+# Host ports 5434/6380, so the suite (which flushes Redis) can never hit a dev stack.
 
 services:
   test-db:
@@ -15,7 +17,7 @@ services:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: test_db
     ports:
-      - "5432:5432"
+      - "5434:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U user -d test_db"]
       interval: 5s
@@ -26,7 +28,7 @@ services:
     image: redis:7-alpine
     container_name: relayix_test_redis
     ports:
-      - "6379:6379"
+      - "6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

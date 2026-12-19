@@ -43,7 +43,7 @@ current:       ## Show the database's current revision
 heads:         ## Show the latest migration file revision
 	poetry run alembic heads
 
-## tests (separate, volume-less stack; stop `up` first, ports collide) 
+## tests (separate, volume-less stack on its own ports, can run next to `up`)
 
 test-up:       ## Start the test Postgres + Redis
 	$(COMPOSE_TEST) up -d

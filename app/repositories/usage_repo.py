@@ -166,6 +166,7 @@ class UsageRepo:
             request_id=row.request_id,
             created_at=row.created_at,
             upstream_model=row.upstream_model,
+            tokens_estimated=row.tokens_estimated,
         )
 
 

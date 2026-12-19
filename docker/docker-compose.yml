@@ -5,8 +5,6 @@
 #   docker compose -f docker/docker-compose.yml up -d
 #
 # Credentials are hardcoded dev values on purpose.
-#
-# Ports 5432/6379 collide with docker-compose-test.yml, bring that stack down first.
 
 name: relayix
 

@@ -304,6 +304,27 @@ async def test_a_stream_the_client_abandons_still_records_its_partial_usage(
     assert record.tokens_estimated is True
 
 
+async def test_an_abandoned_stream_with_special_token_text_is_still_billed(
+    db_session, seed_pricing, seed_api_key
+):
+    """`<|endoftext|>` in the prompt or the answer used to break the counter, so
+    closing the stream early recorded 0 tokens for usage the provider billed.
+    """
+    gateway, registry = await build_gateway(db_session)
+    registry.register(OPENAI, StubAdapter(OPENAI, content="hello <|endoftext|>"))
+    prompt = replace(request(), messages=[Message(role="user", content="hi <|endoftext|>")])
+
+    stream = await gateway.stream(prompt, seed_api_key.id)
+    await anext(stream)
+    await stream.aclose()
+
+    record = await db_session.scalar(select(Usage_Record))
+    assert record.token_in > 0
+    assert record.token_out > 0
+    assert record.cost > 0
+    assert record.tokens_estimated is True
+
+
 async def test_partial_usage_is_recorded_even_while_the_task_is_cancelled(
     db_session, seed_pricing, seed_api_key, usage_count
 ):
